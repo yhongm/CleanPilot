@@ -1,0 +1,78 @@
+[package]
+name = "cleanpilot"
+version = "0.17.0"
+authors = ["yhongm"]
+edition = "2024"
+description = "Safety-first local disk cleaner for Windows and macOS (GUI + optional MCP)"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/yhongm/cleanpilot"
+homepage = "https://github.com/yhongm/cleanpilot"
+keywords = ["cleaner", "disk", "cache", "mcp", "desktop"]
+categories = ["command-line-utilities", "gui"]
+default-run = "cleanpilot"
+
+[features]
+default = []
+# 第三方模型用的 MCP stdio 服务（单独二进制 cleanpilot-mcp，不拖进 GUI 体积）
+mcp = ["dep:rmcp", "dep:tokio"]
+
+[[bin]]
+name = "cleanpilot-mcp"
+path = "src/bin/cleanpilot_mcp.rs"
+required-features = ["mcp"]
+
+[dependencies]
+anyhow = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6.0"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+rmcp = { version = "3", optional = true, default-features = false, features = [
+    "server",
+    "macros",
+    "schemars",
+    "transport-io",
+] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "dc55e616eab6fbc9512af17c9af13e5d7292e9fd" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", optional = true, features = ["macros", "rt-multi-thread", "io-std"] }
+trash = "5.2"
+walkdir = "2.5"
+
+[dev-dependencies]
+tempfile = "3.23"
+
+[build-dependencies]
+winres = "0.1"
+
+# Cargo 不会从 git 依赖继承 [patch.crates-io]；Rune 相关行必须同 URL、同 pin rev，否则 vendored 补丁失效
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "dc55e616eab6fbc9512af17c9af13e5d7292e9fd" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "dc55e616eab6fbc9512af17c9af13e5d7292e9fd" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "dc55e616eab6fbc9512af17c9af13e5d7292e9fd" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "dc55e616eab6fbc9512af17c9af13e5d7292e9fd" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "dc55e616eab6fbc9512af17c9af13e5d7292e9fd" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "dc55e616eab6fbc9512af17c9af13e5d7292e9fd" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "dc55e616eab6fbc9512af17c9af13e5d7292e9fd" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "dc55e616eab6fbc9512af17c9af13e5d7292e9fd" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "dc55e616eab6fbc9512af17c9af13e5d7292e9fd" }
+
+[profile.release]
+# 体积优先：LTO 跨 crate 内联去重 + 最小代码生成单元 + 去除展开表。
+# 对 Rune/wgpu 这类大型 GPU 依赖，通常能压缩 30%~45%。
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[lints.rust]
+# `deny` 而非 `forbid`：全盘扫描需要调用 GetDriveTypeW 区分固定磁盘与网络盘，
+# 这是唯一一处 FFI（见 src/drives.rs），用 `#[allow(unsafe_code)]` 局部放行。
+# `forbid` 无法被局部 allow 覆盖，所以降级为 deny——其余代码依然禁止 unsafe。
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
