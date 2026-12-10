@@ -55,11 +55,12 @@ echo "==> CleanPilot v$VERSION · macOS $(sw_vers -productVersion) · $(uname -m
 # ---------------------------------------------------------------------------
 if [[ -z "${RUSTUP_TOOLCHAIN:-}" ]]; then
   TOOLCHAIN_DIR="${RUSTUP_HOME:-$HOME/.rustup}/toolchains"
-  PINNED="$(grep -m1 '^channel' rust-toolchain.toml 2>/dev/null | sed -E 's/.*"(.*)".*/\1/')"
+  # 去掉可能从 Windows 检出带来的 CR，避免 set -u 下变量名带 \r
+  PINNED="$(grep -m1 '^channel' rust-toolchain.toml 2>/dev/null | sed -E 's/.*"(.*)".*/\1/' | tr -d '\r')"
   if [[ -n "$PINNED" ]] && [[ ! -d "$TOOLCHAIN_DIR/$PINNED" ]]; then
     # stable 的实际目录名带主机三元组后缀，且可能并存多个版本，取第一个。
     FALLBACK="$(find "$TOOLCHAIN_DIR" -maxdepth 1 -type d -name 'stable-*' 2>/dev/null \
-      | head -1 | xargs -I{} basename {})"
+      | head -1 | xargs -I{} basename {} | tr -d '\r')"
     if [[ -z "$FALLBACK" ]]; then
       echo "!! 没有可用工具链：既没有 $PINNED，也没有 stable。" >&2
       echo "   请先 rustup install stable，或用 RUSTUP_TOOLCHAIN=<名字> 指定。" >&2

@@ -79,6 +79,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build app + MCP + DMG
+        env:
+          # Actions 已装 1.99.1；显式指定，跳过脚本里对本地 toolchain 目录的探测
+          RUSTUP_TOOLCHAIN: "1.99.1"
         run: |
           chmod +x scripts/build-mac.sh
           ./scripts/build-mac.sh --dmg
