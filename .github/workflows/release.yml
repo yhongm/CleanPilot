@@ -1,0 +1,118 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "已有 Release 标签（如 v0.17.0）；留空则仅上传 artifact"
+        required: false
+        default: "v0.17.0"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build GUI
+        run: cargo build --release --bin cleanpilot
+
+      - name: Build MCP
+        run: cargo build --release --features mcp --bin cleanpilot-mcp
+
+      - name: Stage dist
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.*)"' |
+            Select-Object -First 1).Matches.Groups[1].Value
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\cleanpilot.exe "dist\CleanPilot-v$version.exe"
+          Copy-Item target\release\cleanpilot-mcp.exe "dist\CleanPilot-MCP-v$version.exe"
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-binaries
+          path: |
+            dist/CleanPilot-v*.exe
+            dist/CleanPilot-MCP-v*.exe
+
+      - name: Attach to GitHub Release
+        if: github.event_name == 'push' || inputs.tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" dist/CleanPilot-v*.exe dist/CleanPilot-MCP-v*.exe --clobber
+
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build app + MCP + DMG
+        run: |
+          chmod +x scripts/build-mac.sh
+          ./scripts/build-mac.sh --dmg
+
+      - name: Stage versioned archives
+        run: |
+          VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"(.*)".*/\1/')"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          cd dist
+          ditto -c -k --sequesterRsrc --keepParent CleanPilot.app "CleanPilot-v${VERSION}-macOS.zip"
+          if [[ -f "CleanPilot-${VERSION}-macOS.dmg" ]]; then
+            mv "CleanPilot-${VERSION}-macOS.dmg" "CleanPilot-v${VERSION}-macOS.dmg"
+          fi
+          mv "CleanPilot-MCP-v${VERSION}" "CleanPilot-MCP-v${VERSION}-macOS"
+          chmod +x "CleanPilot-MCP-v${VERSION}-macOS"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-binaries
+          path: |
+            dist/CleanPilot-v*-macOS.zip
+            dist/CleanPilot-v*-macOS.dmg
+            dist/CleanPilot-MCP-v*-macOS
+
+      - name: Attach to GitHub Release
+        if: github.event_name == 'push' || inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          FILES=(dist/CleanPilot-v*-macOS.zip dist/CleanPilot-MCP-v*-macOS)
+          if compgen -G "dist/CleanPilot-v*-macOS.dmg" > /dev/null; then
+            FILES+=(dist/CleanPilot-v*-macOS.dmg)
+          fi
+          gh release upload "$TAG" "${FILES[@]}" --clobber

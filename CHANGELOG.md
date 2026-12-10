@@ -5,6 +5,9 @@
 
 ## [Unreleased]
 
+### Added
+- GitHub Actions Release：Windows / macOS 双端产物自动挂到 Release
+
 ### Changed
 - 注释与文档按开源发布标准清洗（只保留 Why / 安全 / 边界说明）
 - 补齐 README、CONTRIBUTING、CI、集成测试目录

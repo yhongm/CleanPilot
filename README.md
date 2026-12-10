@@ -26,7 +26,9 @@
 | 平台 | 产物 |
 |------|------|
 | Windows | `CleanPilot-vX.Y.Z.exe`，可选 `CleanPilot-MCP-vX.Y.Z.exe` |
-| macOS | `CleanPilot.app` / `CleanPilot-MCP` |
+| macOS | `CleanPilot-vX.Y.Z-macOS.zip`（内含 `.app`）、可选 `.dmg`、`CleanPilot-MCP-vX.Y.Z-macOS` |
+
+macOS 构建由 GitHub Actions（`macos-latest`）完成；ad-hoc 签名，首次打开若被 Gatekeeper 拦截，到「隐私与安全性」选择仍要打开。
 
 ### 从源码构建
 
