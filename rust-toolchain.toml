@@ -1,0 +1,5 @@
+# Rune 依赖要求 1.99.1（含尚未在更旧稳定版落地的语法）；与 Cargo.toml 同目录以便 rustup 自动选用
+[toolchain]
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"
