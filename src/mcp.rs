@@ -298,10 +298,7 @@ impl CleanPilotMcp {
         name = "list_categories",
         description = "列出可扫描分类与风险等级（id 用于 scan/list_items 参数）"
     )]
-    fn list_categories(
-        &self,
-        Parameters(_args): Parameters<EmptyArgs>,
-    ) -> Json<CategoriesOut> {
+    fn list_categories(&self, Parameters(_args): Parameters<EmptyArgs>) -> Json<CategoriesOut> {
         Json(CategoriesOut {
             categories: Category::ALL
                 .iter()
@@ -372,16 +369,8 @@ impl CleanPilotMcp {
                 None,
             ));
         }
-        let risk = args
-            .risk
-            .as_deref()
-            .map(parse_risk)
-            .transpose()?;
-        let category = args
-            .category
-            .as_deref()
-            .map(parse_category)
-            .transpose()?;
+        let risk = args.risk.as_deref().map(parse_risk).transpose()?;
+        let category = args.category.as_deref().map(parse_category).transpose()?;
         let filtered: Vec<&CacheItem> = session
             .items
             .iter()
@@ -404,10 +393,7 @@ impl CleanPilotMcp {
         }))
     }
 
-    #[tool(
-        name = "get_item",
-        description = "查看单个扫描项详情与部分文件路径"
-    )]
+    #[tool(name = "get_item", description = "查看单个扫描项详情与部分文件路径")]
     fn get_item(
         &self,
         Parameters(args): Parameters<GetItemArgs>,
@@ -449,7 +435,10 @@ impl CleanPilotMcp {
         name = "select",
         description = "调整会话中的勾选：recommended / none / ids"
     )]
-    fn select(&self, Parameters(args): Parameters<SelectArgs>) -> Result<Json<SelectOut>, McpError> {
+    fn select(
+        &self,
+        Parameters(args): Parameters<SelectArgs>,
+    ) -> Result<Json<SelectOut>, McpError> {
         let mut session = self
             .session
             .lock()
@@ -560,10 +549,7 @@ impl CleanPilotMcp {
         }))
     }
 
-    #[tool(
-        name = "reveal",
-        description = "在系统文件管理器中定位并选中给定路径"
-    )]
+    #[tool(name = "reveal", description = "在系统文件管理器中定位并选中给定路径")]
     fn reveal(&self, Parameters(args): Parameters<RevealArgs>) -> Json<RevealOut> {
         match reveal::open(std::path::Path::new(&args.path)) {
             Ok(()) => Json(RevealOut {
@@ -595,10 +581,7 @@ impl ServerHandler for CleanPilotMcp {
 /// 启动 stdio MCP 服务，直到客户端断开。
 pub async fn run() -> anyhow::Result<()> {
     // 协议走 stdout；提示只能写 stderr
-    eprintln!(
-        "cleanpilot-mcp {} ready (stdio)",
-        env!("CARGO_PKG_VERSION")
-    );
+    eprintln!("cleanpilot-mcp {} ready (stdio)", env!("CARGO_PKG_VERSION"));
     let server = CleanPilotMcp::default();
     let service = server.serve(stdio()).await?;
     service.waiting().await?;
@@ -639,15 +622,14 @@ fn parse_risk(raw: &str) -> Result<Risk, McpError> {
             return Ok(risk);
         }
     }
-    Err(McpError::invalid_params(
-        format!("未知风险：{raw}"),
-        None,
-    ))
+    Err(McpError::invalid_params(format!("未知风险：{raw}"), None))
 }
 
 fn parse_delete_mode(raw: &str) -> Result<DeleteMode, McpError> {
     match raw.to_ascii_lowercase().as_str() {
-        "recycle_bin" | "recycle" | "trash" | "回收站" | "废纸篓" => Ok(DeleteMode::RecycleBin),
+        "recycle_bin" | "recycle" | "trash" | "回收站" | "废纸篓" => {
+            Ok(DeleteMode::RecycleBin)
+        }
         "permanent" | "delete" | "直接删除" => Ok(DeleteMode::Permanent),
         other => Err(McpError::invalid_params(
             format!("未知删除方式：{other}（recycle_bin / permanent）"),
@@ -746,7 +728,7 @@ fn item_summary(item: &CacheItem) -> ItemSummaryOut {
 
 fn top_summaries(items: &[CacheItem], limit: usize) -> Vec<ItemSummaryOut> {
     let mut ranked: Vec<&CacheItem> = items.iter().collect();
-    ranked.sort_by(|left, right| right.total_size.cmp(&left.total_size));
+    ranked.sort_by_key(|left| std::cmp::Reverse(left.total_size));
     ranked.into_iter().take(limit).map(item_summary).collect()
 }
 
@@ -815,7 +797,7 @@ mod tests {
 
     #[test]
     fn parse_category_accepts_label_and_debug_name() {
-        assert_eq!(parse_category("Temporary").unwrap(), Category::Temporary);
-        assert_eq!(parse_category("临时文件").unwrap(), Category::Temporary);
+        assert_eq!(parse_category("Temporary").ok(), Some(Category::Temporary));
+        assert_eq!(parse_category("临时文件").ok(), Some(Category::Temporary));
     }
 }

@@ -52,22 +52,91 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
 
-    /// macOS 只返回数据卷根，不返回 `/`（firmlink 会让数据重复遍历，详见
-    /// [`crate::diskfiles::DATA_VOLUME`]）。
+    /// macOS 以数据卷为启动盘入口，不返回 `/`（firmlink 会让数据重复遍历，详见
+    /// [`crate::diskfiles::DATA_VOLUME`]）。本机外接卷挂在 `/Volumes`，需单独纳入。
     ///
     /// Linux 没有可靠的固定磁盘判定，返回空列表，全盘扫描不启用。
     pub fn fixed_drives() -> Vec<PathBuf> {
         if !cfg!(target_os = "macos") {
             return Vec::new();
         }
+        let mut drives = Vec::new();
         // 常量集中在 `diskfiles`，避免入口与跳过判定各写一份而脱节。
-        [crate::diskfiles::DATA_VOLUME]
-            .into_iter()
-            .map(PathBuf::from)
-            .filter(|path| path.is_dir())
-            .collect()
+        let data = PathBuf::from(crate::diskfiles::DATA_VOLUME);
+        if data.is_dir() {
+            drives.push(data);
+        }
+        drives.extend(macos_external_volumes());
+        drives
+    }
+
+    /// `/Volumes/Macintosh HD` 是启动盘 firmlink，扫它会与数据卷重复。
+    /// 网络盘 / FUSE 可能是备份或远程目录，中途断开会让扫描与清理出错。
+    fn macos_external_volumes() -> Vec<PathBuf> {
+        let Ok(entries) = std::fs::read_dir("/Volumes") else {
+            return Vec::new();
+        };
+        let mount_text = Command::new("mount")
+            .output()
+            .ok()
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .unwrap_or_default();
+        let mut volumes = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            if is_boot_volume_firmlink(&path) {
+                continue;
+            }
+            if !mount_text.is_empty() && !macos_mount_is_local_disk(&mount_text, &path) {
+                continue;
+            }
+            volumes.push(path);
+        }
+        volumes
+    }
+
+    fn is_boot_volume_firmlink(path: &Path) -> bool {
+        let Ok(canonical) = path.canonicalize() else {
+            return false;
+        };
+        canonical == Path::new("/")
+            || canonical == Path::new(crate::diskfiles::DATA_VOLUME)
+            || canonical.starts_with("/System/Volumes")
+    }
+
+    fn macos_mount_is_local_disk(mount_text: &str, path: &Path) -> bool {
+        let display = path.display().to_string();
+        let canonical = path
+            .canonicalize()
+            .ok()
+            .map(|value| value.display().to_string());
+        for line in mount_text.lines() {
+            let matched = line.contains(&format!(" on {display} ("))
+                || canonical
+                    .as_ref()
+                    .is_some_and(|value| line.contains(&format!(" on {value} (")));
+            if !matched {
+                continue;
+            }
+            let lower = line.to_ascii_lowercase();
+            if lower.contains("smbfs")
+                || lower.contains("nfs")
+                || lower.contains("afpfs")
+                || lower.contains("macfuse")
+                || lower.contains("autofs")
+                || lower.contains("webdav")
+            {
+                return false;
+            }
+            return lower.contains("local");
+        }
+        false
     }
 }
 
@@ -91,17 +160,44 @@ mod tests {
         }
     }
 
-    /// macOS 只能有一个卷根，否则 firmlink 会让数据重复计数（见 `diskfiles::DATA_VOLUME`）。
+    /// macOS 必须以数据卷为启动盘入口，绝不能扫 `/`（firmlink 会重复计数）。
+    /// 外接本机卷可以追加，但启动盘的 `/Volumes/Macintosh HD` 不得再出现一次。
     #[test]
     #[cfg(target_os = "macos")]
     fn macos_scans_a_single_volume_root() {
         let drives = fixed_drives();
-        assert_eq!(drives.len(), 1, "macOS 只能有一个数据卷入口：{drives:?}");
-        assert_eq!(
-            drives[0].to_string_lossy(),
-            "/System/Volumes/Data",
-            "入口必须是数据卷，不能是 `/`"
+        assert!(
+            drives
+                .iter()
+                .any(|drive| drive.to_string_lossy() == "/System/Volumes/Data"),
+            "入口必须包含数据卷：{drives:?}"
         );
+        assert!(
+            drives.iter().all(|drive| drive.to_string_lossy() != "/"),
+            "不能把 `/` 当扫描根：{drives:?}"
+        );
+        for drive in &drives {
+            if drive.to_string_lossy() == "/System/Volumes/Data" {
+                continue;
+            }
+            let text = drive.to_string_lossy();
+            assert!(
+                text.starts_with("/Volumes/"),
+                "追加卷只能来自 /Volumes：{text}"
+            );
+            if let Ok(canonical) = drive.canonicalize() {
+                assert_ne!(
+                    canonical,
+                    std::path::Path::new("/"),
+                    "启动盘 firmlink 不得重复入表"
+                );
+                assert_ne!(
+                    canonical,
+                    std::path::Path::new("/System/Volumes/Data"),
+                    "数据卷不得以外接卷名义再扫一遍"
+                );
+            }
+        }
     }
 
     /// 本机若挂着网络盘 / 光驱 / U 盘，绝不能出现在结果里。

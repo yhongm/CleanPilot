@@ -16,8 +16,8 @@ use crate::rules;
 use crate::scanner::{self, ScanEvent};
 use rune::tok::{motion, type_};
 use rune::{
-    Beat, Color, Cursor, Curve, Cx, Easing, Edge, El, LoopSpec, ScrollSpec, Sequence, Spring, TextEdit,
-    TextStyle, Transition, Tx, Waker, col, el, oklch, oklcha, row, text, text_input,
+    Beat, Color, Cursor, Curve, Cx, Easing, Edge, El, LoopSpec, ScrollSpec, Sequence, Spring,
+    TextEdit, TextStyle, Transition, Tx, Waker, col, el, oklch, oklcha, row, text, text_input,
 };
 use std::cell::{Ref, RefCell};
 use std::collections::HashMap;
@@ -727,8 +727,7 @@ impl State {
         self.disk_mode = true;
         self.page = Page::Clean;
         self.glass.splash(self.clock);
-        self.notice =
-            "正在扫描全盘 · 列出所有大文件，默认不勾选 · 用时 0 秒".to_owned();
+        self.notice = "正在扫描全盘 · 列出所有大文件，默认不勾选 · 用时 0 秒".to_owned();
         let options = self.settings.scan.clone();
         let wake = self.waker.clone();
         std::thread::spawn(move || diskfiles::scan_disk_files(&options, raw_tx, cancel));
@@ -1088,7 +1087,8 @@ pub fn poll(s: &mut State, time: f64, _tx: &mut Tx) -> bool {
             match event {
                 diskfiles::DiskScanEvent::Started { drives } => {
                     s.disk_progress = (0, drives);
-                    s.notice = format!("正在扫描 {drives} 个本地固定磁盘 · 列出所有大文件 · 用时 0 秒");
+                    s.notice =
+                        format!("正在扫描 {drives} 个本地固定磁盘 · 列出所有大文件 · 用时 0 秒");
                 }
                 diskfiles::DiskScanEvent::DriveStarted { name, total } => {
                     s.disk_root = name.clone();
@@ -1567,7 +1567,14 @@ fn shorten_path(raw: &str, max_chars: usize) -> String {
     let keep_tail = (max_chars / 2).clamp(8, 24);
     let keep_head = max_chars.saturating_sub(keep_tail + 1).max(4);
     let head: String = chars.iter().take(keep_head).collect();
-    let tail: String = chars.iter().rev().take(keep_tail).collect::<Vec<_>>().into_iter().rev().collect();
+    let tail: String = chars
+        .iter()
+        .rev()
+        .take(keep_tail)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
     format!("{head}…{tail}")
 }
 
@@ -1601,10 +1608,7 @@ fn status_notice(s: &State) -> String {
                 s.disk_found()
             )
         } else {
-            format!(
-                "全盘扫描 · {} 个大文件 · 用时 {elapsed}",
-                s.disk_found()
-            )
+            format!("全盘扫描 · {} 个大文件 · 用时 {elapsed}", s.disk_found())
         };
     }
     if s.big_scanning {
@@ -2679,11 +2683,7 @@ fn statusbar(s: &State, p: &Palette) -> El {
                         .color(p.muted),
                 ),
         )
-        .child(
-            text(status_aside(s))
-                .font(font(10.5, 500.0))
-                .color(p.faint),
-        )
+        .child(text(status_aside(s)).font(font(10.5, 500.0)).color(p.faint))
 }
 
 fn hero(s: &State, p: &Palette) -> El {
@@ -2894,7 +2894,8 @@ fn hero(s: &State, p: &Palette) -> El {
                         .child(
                             text(if s.disk_scanning {
                                 let (d_done, d_all) = s.disk_progress;
-                                let elapsed = format_elapsed(task_elapsed(s.disk_started_at, s.clock));
+                                let elapsed =
+                                    format_elapsed(task_elapsed(s.disk_started_at, s.clock));
                                 if d_all > 0 {
                                     format!(
                                         "{d_done}/{d_all} 盘 · {} 个大文件 · {elapsed}",
@@ -2904,7 +2905,8 @@ fn hero(s: &State, p: &Palette) -> El {
                                     format!("{} 个大文件 · {elapsed}", s.disk_found())
                                 }
                             } else if s.scanning {
-                                let elapsed = format_elapsed(task_elapsed(s.scan_started_at, s.clock));
+                                let elapsed =
+                                    format_elapsed(task_elapsed(s.scan_started_at, s.clock));
                                 if all > 0 {
                                     format!("{done}/{all} · {elapsed}")
                                 } else {
@@ -4017,7 +4019,10 @@ fn results_page(s: &State, p: &Palette) -> Vec<El> {
                 0.0
             };
             let elapsed = format_elapsed(task_elapsed(s.scan_started_at, s.clock));
-            (format!("扫描中{ellipsis} · 已完成 {done}/{all} · {elapsed}"), ratio)
+            (
+                format!("扫描中{ellipsis} · 已完成 {done}/{all} · {elapsed}"),
+                ratio,
+            )
         } else {
             let (done, all, bytes) = s.clean_progress;
             let ratio = if all > 0 {
@@ -4549,7 +4554,14 @@ fn big_toolbar(s: &State, p: &Palette) -> El {
                                 .key("target-edit")
                                 .label("目标归档文件夹")
                                 .color(p.text)
-                                .placeholder("例如 D:\\大文件归档", p.faint)
+                                .placeholder(
+                                    if cfg!(target_os = "macos") {
+                                        "例如 /Users/你/大文件归档"
+                                    } else {
+                                        "例如 D:\\大文件归档"
+                                    },
+                                    p.faint,
+                                )
                                 .on_edit(|s: &mut State| &mut s.move_target_edit),
                         ),
                 ),
@@ -4641,9 +4653,7 @@ fn bigfiles_page(s: &State, p: &Palette) -> Vec<El> {
                         "大文件扫描中{dots} · {root} · {done}/{all} 目录 · 已检查 {scanned} · 命中 {matched} · {elapsed}"
                     )
                 } else {
-                    format!(
-                        "大文件扫描中{dots} · 已检查 {scanned} · 命中 {matched} · {elapsed}"
-                    )
+                    format!("大文件扫描中{dots} · 已检查 {scanned} · 命中 {matched} · {elapsed}")
                 },
                 ratio,
                 format!("实时枚举 · {elapsed}"),
@@ -6323,11 +6333,12 @@ mod summary_tests {
     fn missing_file_is_not_opened_in_the_file_manager() {
         let path = std::env::temp_dir().join("cleanpilot-missing-reveal-target");
         let _ = std::fs::remove_file(&path);
-        let reason = reveal_in_file_manager(&path).expect_err("不存在的文件不能去定位");
-        assert!(
-            reason.contains("不在原处"),
-            "应说明文件已经不在：{reason}"
-        );
+        match reveal_in_file_manager(&path) {
+            Err(reason) => {
+                assert!(reason.contains("不在原处"), "应说明文件已经不在：{reason}");
+            }
+            Ok(()) => panic!("不存在的文件不能去定位"),
+        }
     }
 }
 
@@ -6799,5 +6810,4 @@ mod glass_tests {
             "缓存命中 {warm_elapsed:?} 应接近零开销"
         );
     }
-
 }

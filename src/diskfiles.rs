@@ -82,7 +82,6 @@ const MAC_SKIP_PATHS: &[&str] = &[
     "/etc",
     "/var",
     "/opt",
-    "/Volumes",
     "/Applications",
     "/Library",
     "/sw",
@@ -217,7 +216,21 @@ fn should_skip_dir(path: &Path, depth: usize) -> bool {
     if cfg!(target_os = "macos") && MAC_SKIP_DIR_NAMES.contains(&lower.as_str()) {
         return true;
     }
+    if macos_volumes_mount_point(path) {
+        return true;
+    }
     mac_system_path(path)
+}
+
+/// 数据卷里若出现 `Volumes` 目录，那是挂载点入口，不能跟着走进外接盘。
+/// 外接卷自己作为扫描根时路径是 `/Volumes/<名称>/...`，不能按 `/Volumes` 前缀整段剪掉。
+fn macos_volumes_mount_point(path: &Path) -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    let text = path.to_string_lossy();
+    let relative = text.strip_prefix(DATA_VOLUME).unwrap_or(&text);
+    relative == "/Volumes"
 }
 
 /// 路径是否落在 macOS 系统目录里（按 [`MAC_SKIP_PATHS`] 前缀），仅 macOS 生效。
@@ -245,7 +258,15 @@ fn mac_system_path(path: &Path) -> bool {
 /// macOS：没有盘符，前缀固定为「数据卷」（曾因取首个字母而显示成「S 盘」）。
 fn group_title(drive: &Path, top: &str) -> String {
     let prefix = if cfg!(target_os = "macos") {
-        "数据卷".to_owned()
+        if drive == Path::new(DATA_VOLUME) {
+            "数据卷".to_owned()
+        } else {
+            drive
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| "外接卷".to_owned())
+        }
     } else {
         let letter = drive
             .to_string_lossy()
@@ -652,7 +673,7 @@ mod tests {
             "/private/var",
             "/Library/Caches",
             "/Applications",
-            "/Volumes/Backup",
+            "/Volumes",
         ] {
             assert!(
                 should_skip_dir(Path::new(system), 1),
@@ -677,6 +698,7 @@ mod tests {
             "/System/Volumes/Data/Users/me/Library/Developer",
             "/Users/me/Library",
             "/System/Volumes/Data/Users/me/Documents",
+            "/Volumes/Backup/Photos",
         ] {
             assert!(
                 !should_skip_dir(Path::new(user), 2),

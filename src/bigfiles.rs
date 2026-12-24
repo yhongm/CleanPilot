@@ -15,7 +15,9 @@ use walkdir::WalkDir;
 const BATCH_SIZE: usize = 10;
 
 pub enum BigScanEvent {
-    Started { roots: usize },
+    Started {
+        roots: usize,
+    },
     /// 只更新「正在检查」文案。
     RootStarted {
         title: String,
@@ -28,7 +30,10 @@ pub enum BigScanEvent {
         total: usize,
         title: String,
     },
-    Progress { scanned: usize, matched: usize },
+    Progress {
+        scanned: usize,
+        matched: usize,
+    },
     Item(BigFileRecord),
     Warning(String),
     Finished(BigScanSummary),
@@ -127,7 +132,11 @@ fn is_excluded_dir(path: &Path, depth: usize, target: Option<&Path>) -> bool {
         .and_then(|name| name.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    EXCLUDED_DIRS.contains(&name.as_str())
+    if EXCLUDED_DIRS.contains(&name.as_str()) {
+        return true;
+    }
+    // 自定义根若指到 home，也不能钻进 Library / 废纸篓。Windows 上叫 Library 的普通文件夹仍应扫描。
+    cfg!(target_os = "macos") && matches!(name.as_str(), "library" | ".trash")
 }
 
 /// 系统关键文件与符号链接永不作为移动候选。
@@ -336,10 +345,16 @@ fn save_report(path: &Path, report: &MoveReport) -> Result<()> {
 pub fn validate_target(raw: &str) -> Result<PathBuf> {
     let raw = raw.trim().trim_matches('"');
     if raw.is_empty() {
+        if cfg!(target_os = "macos") {
+            bail!("请先填写目标文件夹，例如 /Users/你/大文件归档");
+        }
         bail!("请先填写目标文件夹，例如 D:\\大文件归档");
     }
     let path = PathBuf::from(raw);
     if !path.is_absolute() {
+        if cfg!(target_os = "macos") {
+            bail!("目标文件夹需要是绝对路径");
+        }
         bail!("目标文件夹需要是绝对路径（请包含盘符）");
     }
     let protected = [

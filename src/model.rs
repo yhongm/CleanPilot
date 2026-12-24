@@ -141,12 +141,14 @@ impl JunkPattern {
                     || matches!(extension, "dmp" | "mdmp" | "hdmp" | "dump" | "core")
             }
             JunkPattern::Installers => {
-                matches!(extension, "msi" | "msu" | "cab" | "appx" | "msix" | "msp")
-                    || (extension == "exe"
-                        && (lower.contains("setup")
-                            || lower.contains("install")
-                            || lower.contains("安装")
-                            || lower.starts_with("vc_redist")))
+                matches!(
+                    extension,
+                    "msi" | "msu" | "cab" | "appx" | "msix" | "msp" | "dmg" | "pkg"
+                ) || (extension == "exe"
+                    && (lower.contains("setup")
+                        || lower.contains("install")
+                        || lower.contains("安装")
+                        || lower.starts_with("vc_redist")))
             }
             JunkPattern::PartialDownloads => matches!(
                 extension,
@@ -654,6 +656,9 @@ mod tests {
         assert!(!JunkPattern::Backups.matches("照片.jpg"));
         assert!(JunkPattern::Installers.matches("WeChatSetup.exe"));
         assert!(!JunkPattern::Installers.matches("微信.exe"));
+        assert!(JunkPattern::Installers.matches("CleanPilot.dmg"));
+        assert!(JunkPattern::Installers.matches("Xcode.pkg"));
+        assert!(!JunkPattern::Installers.matches("家庭合影.jpg"));
         assert!(JunkPattern::PartialDownloads.matches("电影.mp4.crdownload"));
         assert!(JunkPattern::Thumbnails.matches("thumbcache_256.db"));
         assert!(!JunkPattern::Thumbnails.matches("messages.db"));
