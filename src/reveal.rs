@@ -133,7 +133,10 @@ mod platform {
     }
 
     fn wide(path: &Path) -> Vec<u16> {
-        path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+        path.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     }
 
     pub fn open(path: &Path) -> io::Result<()> {

@@ -1,7 +1,7 @@
 //! 库级烟雾测试：不扫真实大盘，只验证核心 API 契约。
 
 use cleanpilot::buildinfo;
-use cleanpilot::extgroup::{group_by_extension, Verdict};
+use cleanpilot::extgroup::{Verdict, group_by_extension};
 use cleanpilot::model::{FileRecord, Risk, ScanOptions};
 use cleanpilot::rules::{catalog_size, discover_rules, junk_dir_excluded};
 use std::path::PathBuf;

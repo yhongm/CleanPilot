@@ -189,6 +189,7 @@ const EXPLICIT_SAFE_NAMES: &[&str] = &[
     "com.netease.uuremote",
     "com.tencent.lemonmonitor",
     "com.apple.helpd",
+    "httpstorages",
     // macOS 浏览器与 IDE 缓存子目录
     // `androidstudio` 不在此列：其 `plugins/`（544 MB/版本）是已安装插件，`options/`、`codestyles/` 是用户配置，放行会误删
     "component_crx_cache",
@@ -277,6 +278,8 @@ enum Base {
     /// macOS `~/Library/Developer`
     /// 独立基目录，用于区分 `DerivedData`（可再生）与 `Archives`（用户产物，绝不能删）
     MacDeveloper,
+    /// macOS Darwin 用户缓存目录 `/var/folders/.../C`，与 `$TMPDIR`（`.../T`）并列。
+    MacUserCache,
 }
 
 struct Dirs {
@@ -299,6 +302,7 @@ struct Dirs {
     mac_var_folders: Option<PathBuf>,
     mac_trash: Option<PathBuf>,
     mac_developer: Option<PathBuf>,
+    mac_user_cache: Option<PathBuf>,
 }
 
 impl Dirs {
@@ -342,6 +346,11 @@ impl Dirs {
             },
             mac_trash: mac(".Trash"),
             mac_developer: mac("Library/Developer"),
+            mac_user_cache: if cfg!(target_os = "macos") {
+                darwin_user_cache_dir()
+            } else {
+                None
+            },
         }
     }
 
@@ -366,8 +375,19 @@ impl Dirs {
             Base::MacVarFolders => self.mac_var_folders.as_ref(),
             Base::MacTrash => self.mac_trash.as_ref(),
             Base::MacDeveloper => self.mac_developer.as_ref(),
+            Base::MacUserCache => self.mac_user_cache.as_ref(),
         }
     }
+}
+
+/// `$TMPDIR` 是 `.../T`，兄弟目录 `.../C` 才是 Darwin 用户缓存（`confstr(_CS_DARWIN_USER_CACHE_DIR)`）。
+fn darwin_user_cache_dir() -> Option<PathBuf> {
+    let temp = env::temp_dir();
+    if temp.file_name().is_none_or(|name| name != "T") {
+        return None;
+    }
+    let cache = temp.parent()?.join("C");
+    cache.is_dir().then_some(cache)
 }
 
 /// 一条应用规则。`accounts = true` 时会枚举 `container` 下的一级子目录（多账号 / 多配置档），
@@ -4787,28 +4807,16 @@ static MAC_SPECS: &[Spec] = &[
         desc: "当前用户临时目录（$TMPDIR），应用产生的临时文件；不扫描其他用户的 /var/folders",
     },
     Spec {
-        slug: "mac-user-caches",
+        slug: "mac-user-cache-dir",
         source: "macOS",
         category: Category::Temporary,
-        base: Base::MacCaches,
+        base: Base::MacUserCache,
         container: "",
         subs: &[""],
         accounts: false,
         risk: Risk::Safe,
         age: None,
-        desc: "用户级应用缓存总目录（~/Library/Caches），删除后应用会重新生成",
-    },
-    Spec {
-        slug: "mac-user-logs",
-        source: "macOS",
-        category: Category::Logs,
-        base: Base::MacLogs,
-        container: "",
-        subs: &[""],
-        accounts: false,
-        risk: Risk::Safe,
-        age: None,
-        desc: "用户级应用日志（~/Library/Logs），仅诊断用，不含用户数据",
+        desc: "Darwin 用户缓存目录（/var/folders/.../C），系统与应用的可丢弃缓存",
     },
     Spec {
         slug: "mac-trash",
@@ -4883,30 +4891,8 @@ static MAC_SPECS: &[Spec] = &[
         desc: "帮助文档缓存，系统会自动重建",
     },
     // ---- 系统级（/Library）----
-    Spec {
-        slug: "mac-system-caches",
-        source: "macOS",
-        category: Category::SystemJunk,
-        base: Base::MacSystemLibrary,
-        container: "Caches",
-        subs: &[""],
-        accounts: false,
-        risk: Risk::Safe,
-        age: None,
-        desc: "系统级缓存（/Library/Caches），删除后系统会重新生成",
-    },
-    Spec {
-        slug: "mac-system-logs",
-        source: "macOS",
-        category: Category::Logs,
-        base: Base::MacSystemLibrary,
-        container: "Logs",
-        subs: &[""],
-        accounts: false,
-        risk: Risk::Safe,
-        age: None,
-        desc: "系统级日志（/Library/Logs），仅诊断用",
-    },
+    // `/Library/Caches` 与 `/Library/Logs` 整树规则会和按应用拆开的子目录重复计数，
+    // 改由 [`discover_mac_library_children`] 展开第一层。
     Spec {
         slug: "mac-diagnostic-reports",
         source: "macOS",
@@ -5032,6 +5018,30 @@ static MAC_SPECS: &[Spec] = &[
     },
     // ---- 开发工具链 ----
     Spec {
+        slug: "mac-httpstorages",
+        source: "macOS",
+        category: Category::WebCache,
+        base: Base::Home,
+        container: "Library/HTTPStorages",
+        subs: &[""],
+        accounts: false,
+        risk: Risk::Low,
+        age: None,
+        desc: "应用的 HTTP 磁盘缓存，关闭相关应用后可清，系统会按需重建",
+    },
+    Spec {
+        slug: "mac-dot-cache",
+        source: "macOS",
+        category: Category::DevCache,
+        base: Base::Home,
+        container: ".cache",
+        subs: &[""],
+        accounts: false,
+        risk: Risk::Low,
+        age: None,
+        desc: "用户主目录下的 XDG 缓存（~/.cache），工具链会按需重建",
+    },
+    Spec {
         slug: "mac-xcode-derived",
         source: "Xcode",
         category: Category::DevCache,
@@ -5081,6 +5091,54 @@ static MAC_SPECS: &[Spec] = &[
         risk: Risk::Manual,
         age: None,
         desc: "watchOS 设备调试符号——重建需连真机重新下载，确认不再调试该设备后再清",
+    },
+    Spec {
+        slug: "mac-coresim-caches",
+        source: "Xcode",
+        category: Category::DevCache,
+        base: Base::MacDeveloper,
+        container: "CoreSimulator/Caches",
+        subs: &[""],
+        accounts: false,
+        risk: Risk::Low,
+        age: None,
+        desc: "iOS 模拟器缓存，Xcode 会按需重建",
+    },
+    Spec {
+        slug: "mac-coresim-temp",
+        source: "Xcode",
+        category: Category::Temporary,
+        base: Base::MacDeveloper,
+        container: "CoreSimulator/Temp",
+        subs: &[""],
+        accounts: false,
+        risk: Risk::Safe,
+        age: None,
+        desc: "iOS 模拟器临时目录",
+    },
+    Spec {
+        slug: "mac-coresim-devices",
+        source: "Xcode",
+        category: Category::DevCache,
+        base: Base::MacDeveloper,
+        container: "CoreSimulator/Devices",
+        subs: &[""],
+        accounts: true,
+        risk: Risk::Manual,
+        age: None,
+        desc: "单个模拟器的设备数据——清理会抹掉该模拟器里的 App 与设置，确认不用后再勾选",
+    },
+    Spec {
+        slug: "mac-system-coresim-caches",
+        source: "Xcode",
+        category: Category::DevCache,
+        base: Base::MacSystemLibrary,
+        container: "Developer/CoreSimulator/Caches",
+        subs: &[""],
+        accounts: false,
+        risk: Risk::Low,
+        age: None,
+        desc: "系统级模拟器缓存（实测可达数 GB），删除后 Xcode 会重建",
     },
     Spec {
         slug: "mac-swiftpm-cache",
@@ -5431,6 +5489,149 @@ static MAC_FILE_SPECS: &[FileSpec] = &[
         depth: 3,
         desc: "iOS 设备服务的大体积缓存（实测 484 MB），系统会按需重建",
     },
+    FileSpec {
+        slug: "mac-ds-store-pictures",
+        source: "macOS",
+        title: "Finder 目录元数据（图片）",
+        category: Category::SystemJunk,
+        pattern: JunkPattern::MacDsStore,
+        base: Base::Pictures,
+        container: "",
+        risk: Risk::Safe,
+        age: 24,
+        depth: 4,
+        desc: "Finder 生成的 .DS_Store 目录元数据（删除后会自动重建，不影响文件本身）",
+    },
+    FileSpec {
+        slug: "mac-apple-double-documents",
+        source: "macOS",
+        title: "AppleDouble 资源分叉（文档）",
+        category: Category::SystemJunk,
+        pattern: JunkPattern::MacAppleDouble,
+        base: Base::Documents,
+        container: "",
+        risk: Risk::Safe,
+        age: 24,
+        depth: 4,
+        desc: "从 Windows 拷贝来的 ._* 资源分叉残留（对 macOS 无用）",
+    },
+    FileSpec {
+        slug: "mac-dl-partial",
+        source: "下载目录",
+        title: "未完成的下载",
+        category: Category::DownloadJunk,
+        pattern: JunkPattern::PartialDownloads,
+        base: Base::Downloads,
+        container: "",
+        risk: Risk::Safe,
+        age: 72,
+        depth: 3,
+        desc: "浏览器 / 下载器中断留下的 .crdownload、.download、.part 等半截文件",
+    },
+    FileSpec {
+        slug: "mac-dl-temp",
+        source: "下载目录",
+        title: "临时残留文件",
+        category: Category::DownloadJunk,
+        pattern: JunkPattern::TempFiles,
+        base: Base::Downloads,
+        container: "",
+        risk: Risk::Safe,
+        age: 72,
+        depth: 2,
+        desc: "下载目录里残留的 .tmp / .temp 与 Office 临时文件",
+    },
+    FileSpec {
+        slug: "mac-dl-installers",
+        source: "下载目录",
+        title: "遗留安装包",
+        category: Category::DownloadJunk,
+        pattern: JunkPattern::Installers,
+        base: Base::Downloads,
+        container: "",
+        risk: Risk::Review,
+        age: 720,
+        depth: 2,
+        desc: "30 天前的 .dmg / .pkg 安装包；默认不勾选，需人工复核",
+    },
+    FileSpec {
+        slug: "mac-dl-logs",
+        source: "下载目录",
+        title: "残留日志与报告",
+        category: Category::DownloadJunk,
+        pattern: JunkPattern::LogFiles,
+        base: Base::Downloads,
+        container: "",
+        risk: Risk::Review,
+        age: 720,
+        depth: 2,
+        desc: "30 天前的 .log 日志，默认不勾选",
+    },
+    FileSpec {
+        slug: "mac-desktop-temp",
+        source: "桌面",
+        title: "临时残留文件",
+        category: Category::Backups,
+        pattern: JunkPattern::TempFiles,
+        base: Base::Desktop,
+        container: "",
+        risk: Risk::Safe,
+        age: 72,
+        depth: 2,
+        desc: "桌面上的 .tmp / .temp 与 ~$ 临时文件",
+    },
+    FileSpec {
+        slug: "mac-desktop-partial",
+        source: "桌面",
+        title: "未完成的下载",
+        category: Category::DownloadJunk,
+        pattern: JunkPattern::PartialDownloads,
+        base: Base::Desktop,
+        container: "",
+        risk: Risk::Safe,
+        age: 72,
+        depth: 2,
+        desc: "保存到桌面时被中断的下载文件",
+    },
+    FileSpec {
+        slug: "mac-desktop-backups",
+        source: "桌面",
+        title: "备份与旧版文件",
+        category: Category::Backups,
+        pattern: JunkPattern::Backups,
+        base: Base::Desktop,
+        container: "",
+        risk: Risk::Review,
+        age: 720,
+        depth: 2,
+        desc: "桌面上的 .bak / .old 备份文件，默认不勾选",
+    },
+    FileSpec {
+        slug: "mac-doc-temp",
+        source: "文档",
+        title: "编辑临时文件",
+        category: Category::Backups,
+        pattern: JunkPattern::TempFiles,
+        base: Base::Documents,
+        container: "",
+        risk: Risk::Safe,
+        age: 72,
+        depth: 3,
+        desc: "Office / 编辑器遗留的 ~$ 开头临时文件与 .tmp",
+    },
+    FileSpec {
+        slug: "mac-doc-backups",
+        source: "文档",
+        title: "备份与旧版文件",
+        category: Category::Backups,
+        pattern: JunkPattern::Backups,
+        base: Base::Documents,
+        container: "",
+        risk: Risk::Review,
+        age: 720,
+        depth: 3,
+        desc: "编辑器 / 升级遗留的 .bak、.old、.orig、.rej；默认不勾选，请确认不再需要",
+    },
 ];
 
 fn category_suffix(category: Category) -> &'static str {
@@ -5553,6 +5754,45 @@ fn path_has_blocked_segment(root: &Path) -> bool {
         let segment = component.as_os_str().to_string_lossy().to_ascii_lowercase();
         BLOCKED_SEGMENTS.contains(&segment.as_str())
     })
+}
+
+/// 发现结果里允许不过末段白名单的根：已审计基目录，以及 Library/Caches|Logs 下按应用拆开的第一层。
+#[cfg(test)]
+fn is_audited_discovered_root(root: &Path) -> bool {
+    if is_macos_library_cache_or_log_child(root) {
+        return true;
+    }
+    let dirs = Dirs::resolve();
+    [
+        dirs.mac_trash.as_ref(),
+        dirs.mac_var_folders.as_ref(),
+        dirs.mac_user_cache.as_ref(),
+        dirs.temp_env.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|base| root == base)
+}
+
+#[cfg(test)]
+fn is_macos_library_cache_or_log_child(root: &Path) -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    let Some(parent) = root.parent() else {
+        return false;
+    };
+    let Some(leaf) = parent.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if !leaf.eq_ignore_ascii_case("caches") && !leaf.eq_ignore_ascii_case("logs") {
+        return false;
+    }
+    parent
+        .parent()
+        .and_then(|path| path.file_name())
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("library"))
 }
 
 /// 通用发现的根校验：只认目录名本身语义明确的情况。
@@ -5889,6 +6129,7 @@ fn discover_drive_roots(
         dirs.mac_developer.as_ref(),
         dirs.mac_system_library.as_ref(),
         dirs.mac_var_folders.as_ref(),
+        dirs.mac_user_cache.as_ref(),
         dirs.mac_trash.as_ref(),
     ]
     .into_iter()
@@ -6384,6 +6625,155 @@ fn generic_traits(name: &str) -> Option<(Category, Risk, u64, &'static str)> {
     None
 }
 
+fn dir_has_entries(path: &Path) -> bool {
+    std::fs::read_dir(path)
+        .map(|mut entries| entries.next().is_some())
+        .unwrap_or(false)
+}
+
+/// `~/Library/Caches` 整树作为一条规则会把 Homebrew / pip / 浏览器缓存糊成一项，
+/// 又会和子目录规则重复计数。按第一层子目录拆开，末段不必再过缓存名词白名单——父目录已审计。
+fn discover_mac_library_children(builder: &mut RuleBuilder, dirs: &Dirs, options: &ScanOptions) {
+    let jobs: [(Option<PathBuf>, Category, Risk, &str, &str); 4] = [
+        (
+            dirs.mac_caches.clone(),
+            Category::Temporary,
+            Risk::Safe,
+            "macOS",
+            "用户缓存",
+        ),
+        (
+            dirs.mac_logs.clone(),
+            Category::Logs,
+            Risk::Safe,
+            "macOS",
+            "用户日志",
+        ),
+        (
+            dirs.mac_system_library
+                .as_ref()
+                .map(|library| library.join("Caches")),
+            Category::SystemJunk,
+            Risk::Safe,
+            "macOS",
+            "系统缓存",
+        ),
+        (
+            dirs.mac_system_library
+                .as_ref()
+                .map(|library| library.join("Logs")),
+            Category::Logs,
+            Risk::Safe,
+            "macOS",
+            "系统日志",
+        ),
+    ];
+    for (root, category, risk, source, suffix) in jobs {
+        let Some(root) = root.filter(|path| path.is_dir()) else {
+            continue;
+        };
+        if !options.category_enabled(category) {
+            continue;
+        }
+        let spec = Spec {
+            slug: "mac-library-child",
+            source,
+            category,
+            base: Base::Home,
+            container: "",
+            subs: &[""],
+            accounts: false,
+            risk,
+            age: None,
+            desc: "Library 下按应用拆开的缓存或日志目录，删除后应用或系统会重建",
+        };
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let path = entry.path();
+            if path_has_blocked_segment(&path) || !dir_has_entries(&path) {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            builder.add_account_child(&spec, path, &format!("{suffix} · {name}"));
+        }
+    }
+}
+
+/// 沙箱缓存位于 `Containers/<bundle>/Data/Library/Caches`，深度 4。
+/// 通用发现只走到深度 3，永远碰不到这一层；这里按固定相对路径取，不遍历容器里的用户数据。
+fn discover_mac_container_caches(builder: &mut RuleBuilder, dirs: &Dirs, options: &ScanOptions) {
+    let Some(containers) = dirs.mac_containers.as_ref().filter(|path| path.is_dir()) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(containers) else {
+        return;
+    };
+    let cache_spec = Spec {
+        slug: "mac-container-cache",
+        source: "macOS 沙箱",
+        category: Category::Temporary,
+        base: Base::MacContainers,
+        container: "",
+        subs: &["Caches"],
+        accounts: false,
+        risk: Risk::Low,
+        age: None,
+        desc: "沙箱应用的 Caches 目录，不含 Documents / Preferences 等用户数据",
+    };
+    let log_spec = Spec {
+        slug: "mac-container-logs",
+        source: "macOS 沙箱",
+        category: Category::Logs,
+        base: Base::MacContainers,
+        container: "",
+        subs: &["Logs"],
+        accounts: false,
+        risk: Risk::Safe,
+        age: None,
+        desc: "沙箱应用的 Logs 目录，仅诊断用",
+    };
+    for entry in entries.flatten().take(512) {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let bundle = entry.file_name().to_string_lossy().to_string();
+        if options.category_enabled(Category::Temporary) {
+            let caches = entry.path().join("Data/Library/Caches");
+            if caches.is_dir() && dir_has_entries(&caches) {
+                builder.add(&cache_spec, caches, &format!("缓存 · {bundle}"));
+            }
+        }
+        if options.category_enabled(Category::Logs) {
+            let logs = entry.path().join("Data/Library/Logs");
+            if logs.is_dir() && dir_has_entries(&logs) {
+                builder.add(&log_spec, logs, &format!("运行日志 · {bundle}"));
+            }
+        }
+    }
+}
+
+/// 目录规则若互相包含，扫描会把同一批文件算两次。保留祖先，丢掉子孙。
+fn drop_nested_directory_rules(rules: &mut Vec<CacheRule>) {
+    let roots: Vec<PathBuf> = rules
+        .iter()
+        .filter(|rule| rule.pattern.is_none())
+        .map(|rule| rule.root.clone())
+        .collect();
+    rules.retain(|rule| {
+        if rule.pattern.is_some() {
+            return true;
+        }
+        !roots
+            .iter()
+            .any(|parent| parent != &rule.root && rule.root.starts_with(parent))
+    });
+}
+
 /// 当前平台所有 `accounts = true` 规则的容器目录
 /// 供测试区分账号子项（信任来自已审计的父目录）与普通规则根（须自己过末段白名单）
 #[cfg(test)]
@@ -6520,6 +6910,8 @@ pub fn discover_rules(options: &ScanOptions) -> Vec<CacheRule> {
 
     // 其他用户与全盘发现为 Windows 专属：盘符与 `C:\Users\<别人>\AppData` 在 macOS 不存在
     if cfg!(target_os = "macos") {
+        discover_mac_library_children(&mut builder, &dirs, options);
+        discover_mac_container_caches(&mut builder, &dirs, options);
         for spec in MAC_FILE_SPECS {
             if !options.category_enabled(spec.category) {
                 continue;
@@ -6534,6 +6926,7 @@ pub fn discover_rules(options: &ScanOptions) -> Vec<CacheRule> {
             };
             builder.add_file(spec, base, root);
         }
+        drop_nested_directory_rules(&mut builder.rules);
         return builder.rules;
     }
 
@@ -6559,6 +6952,7 @@ pub fn discover_rules(options: &ScanOptions) -> Vec<CacheRule> {
         builder.add_file(spec, base, root);
     }
 
+    drop_nested_directory_rules(&mut builder.rules);
     builder.rules
 }
 
@@ -6694,7 +7088,12 @@ fn project_roots(dirs: &Dirs) -> Vec<PathBuf> {
 /// 供界面展示的规则库覆盖统计：返回内置来源软件数量。
 pub fn catalog_size() -> usize {
     let mut names = HashSet::new();
-    for spec in SPECS {
+    let specs: &[Spec] = if cfg!(target_os = "macos") {
+        MAC_SPECS
+    } else {
+        SPECS
+    };
+    for spec in specs {
         names.insert(spec.source);
     }
     names.len()
@@ -6774,6 +7173,12 @@ mod tests {
                 assert!(
                     account_child_is_safe(&rule.root),
                     "账号子目录含用户数据语义：{}",
+                    rule.root.display()
+                );
+            } else if is_audited_discovered_root(&rule.root) {
+                assert!(
+                    !path_has_blocked_segment(&rule.root),
+                    "已审计基目录含用户数据段：{}",
                     rule.root.display()
                 );
             } else {
@@ -6960,6 +7365,7 @@ mod tests {
             mac_var_folders: None,
             mac_trash: None,
             mac_developer: None,
+            mac_user_cache: None,
         };
         let mut builder = RuleBuilder::new();
         discover_regenerable(&mut builder, &dirs, &ScanOptions::default(), 32);
@@ -7066,6 +7472,11 @@ mod tests {
         for spec in MAC_SPECS {
             // 规则的末段是白名单判定依据：空 sub 时看 container，否则看 sub。
             for sub in spec.subs {
+                // `accounts` + 空 sub 时父目录不会入表，实际扫的是子目录（设备 UUID 等），
+                // 末段由 `account_child_is_safe` 把关，不能拿 `Devices` 这种容器名去卡白名单。
+                if spec.accounts && sub.is_empty() {
+                    continue;
+                }
                 let leaf = if sub.is_empty() {
                     spec.container.rsplit('/').next().unwrap_or("")
                 } else {
@@ -7121,9 +7532,10 @@ mod tests {
         for slug in [
             "mac-xcode-ios-devicesupport",
             "mac-xcode-watchos-devicesupport",
+            "mac-coresim-devices",
         ] {
             let Some(spec) = MAC_SPECS.iter().find(|spec| spec.slug == slug) else {
-                panic!("缺少规则 {slug}：iOS/watchOS DeviceSupport 实测 12 GB，必须在清单里可见");
+                panic!("缺少规则 {slug}：设备 / 模拟器数据体积大，必须在清单里可见");
             };
             assert_eq!(
                 spec.risk,
@@ -7136,7 +7548,7 @@ mod tests {
             );
             assert!(
                 !spec.risk.recommended(),
-                "{slug} 重建需连真机重新下载符号，绝不能进「全选安全项」"
+                "{slug} 清理代价高，绝不能进「全选安全项」"
             );
         }
     }
@@ -7485,6 +7897,18 @@ mod tests {
 
     #[test]
     fn catalog_covers_many_chinese_apps() {
+        if cfg!(target_os = "macos") {
+            assert!(
+                catalog_size() >= 12,
+                "macOS catalog too small: {}",
+                catalog_size()
+            );
+            let has = |name: &str| MAC_SPECS.iter().any(|spec| spec.source == name);
+            for name in ["Chrome", "Safari", "Xcode", "Homebrew", "微信开发者工具"] {
+                assert!(has(name), "missing macOS catalog entry: {name}");
+            }
+            return;
+        }
         assert!(
             catalog_size() >= 40,
             "catalog too small: {}",
@@ -7830,5 +8254,111 @@ mod tests {
                 "DRIVE_PRUNE 误剪了可再生目录名：{name}"
             );
         }
+    }
+
+    #[test]
+    fn discovered_directory_rules_are_not_nested() {
+        let rules = discover_rules(&ScanOptions::default());
+        let dirs: Vec<_> = rules
+            .iter()
+            .filter(|rule| rule.pattern.is_none())
+            .map(|rule| rule.root.clone())
+            .collect();
+        for rule in &dirs {
+            for other in &dirs {
+                if rule != other && rule.starts_with(other) {
+                    panic!(
+                        "目录规则互相包含，会重复计数：{} ⊂ {}",
+                        rule.display(),
+                        other.display()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn macos_scan_covers_tmp_and_darwin_cache() {
+        let rules = discover_rules(&ScanOptions::default());
+        let temp = std::env::temp_dir();
+        assert!(
+            rules.iter().any(|rule| rule.root == temp),
+            "必须扫描 $TMPDIR：{}",
+            temp.display()
+        );
+        if let Some(cache) = darwin_user_cache_dir() {
+            assert!(
+                rules.iter().any(|rule| rule.root == cache),
+                "必须扫描 Darwin 用户缓存目录：{}",
+                cache.display()
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    #[allow(clippy::expect_used)]
+    fn macos_container_caches_are_discovered_at_depth_four() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let caches = temp
+            .path()
+            .join("com.example.app")
+            .join("Data/Library/Caches");
+        std::fs::create_dir_all(&caches).expect("mkdir");
+        std::fs::write(caches.join("blob.bin"), b"cache").expect("write");
+        let dirs = Dirs {
+            local: None,
+            roaming: None,
+            documents: None,
+            home: None,
+            program_data: None,
+            windir: None,
+            temp_env: None,
+            downloads: None,
+            desktop: None,
+            pictures: None,
+            videos: None,
+            mac_caches: None,
+            mac_logs: None,
+            mac_containers: Some(temp.path().to_path_buf()),
+            mac_app_support: None,
+            mac_system_library: None,
+            mac_var_folders: None,
+            mac_trash: None,
+            mac_developer: None,
+            mac_user_cache: None,
+        };
+        let mut builder = RuleBuilder::new();
+        discover_mac_container_caches(&mut builder, &dirs, &ScanOptions::default());
+        assert!(
+            builder.rules.iter().any(|rule| rule.root == caches),
+            "应发现 Containers/<bundle>/Data/Library/Caches：{:?}",
+            builder
+                .rules
+                .iter()
+                .map(|rule| rule.root.display().to_string())
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            builder
+                .rules
+                .iter()
+                .all(|rule| !rule.root.ends_with("Documents")),
+            "不得把沙箱 Documents 当缓存"
+        );
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    #[allow(clippy::expect_used)]
+    fn macos_download_installers_are_review_only() {
+        let spec = MAC_FILE_SPECS
+            .iter()
+            .find(|spec| spec.slug == "mac-dl-installers")
+            .expect("缺少下载目录安装包规则");
+        assert_eq!(spec.risk, Risk::Review);
+        assert!(!spec.risk.recommended());
+        assert!(JunkPattern::Installers.matches("Installer.dmg"));
     }
 }

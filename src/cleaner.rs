@@ -284,8 +284,8 @@ fn classify(
 
 /// 已在废纸篓 / 回收站内的路径不能再「移入废纸篓」（Finder / NSFileManager 常失败），须永久删除。
 fn is_inside_trash(path: &Path) -> bool {
-    path.components().any(|component| {
-        let name = component.as_os_str().to_string_lossy();
+    // 测试与跨平台路径会混用 `/` 与 `\`；只靠 `components()` 在 Unix 上拆不开 `C:\$Recycle.Bin\...`。
+    path.to_string_lossy().split(['/', '\\']).any(|name| {
         name.eq_ignore_ascii_case(".Trash")
             || name.eq_ignore_ascii_case("$RECYCLE.BIN")
             || name.eq_ignore_ascii_case("RECYCLER")
@@ -326,7 +326,10 @@ fn recycle_batch(paths: &[PathBuf]) -> Vec<Result<(), String>> {
     }
 
     if !purge_indices.is_empty() {
-        let purge_paths: Vec<PathBuf> = purge_indices.iter().map(|&index| paths[index].clone()).collect();
+        let purge_paths: Vec<PathBuf> = purge_indices
+            .iter()
+            .map(|&index| paths[index].clone())
+            .collect();
         let purged = delete_batch(&purge_paths);
         for (slot, result) in purge_indices.into_iter().zip(purged) {
             results[slot] = result;
@@ -337,7 +340,10 @@ fn recycle_batch(paths: &[PathBuf]) -> Vec<Result<(), String>> {
         return results;
     }
 
-    let trash_paths: Vec<&Path> = trash_indices.iter().map(|&index| paths[index].as_path()).collect();
+    let trash_paths: Vec<&Path> = trash_indices
+        .iter()
+        .map(|&index| paths[index].as_path())
+        .collect();
     let batch_error = move_to_trash(&trash_paths);
     if let Some(fallback) = batch_error {
         for &index in &trash_indices {
@@ -363,10 +369,10 @@ fn move_to_trash(paths: &[&Path]) -> Option<String> {
         // Finder 方案需要自动化权限，未授权时整批失败且提示含糊；NSFileManager 无此依赖。
         let mut context = TrashContext::default();
         context.set_delete_method(DeleteMethod::NsFileManager);
-        return context
+        context
             .delete_all(paths.iter().copied())
             .err()
-            .map(|error| explain_delete_error(&error));
+            .map(|error| explain_delete_error(&error))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -383,9 +389,9 @@ fn move_one_to_trash(path: &Path) -> Result<(), String> {
         use trash::macos::{DeleteMethod, TrashContextExtMacos};
         let mut context = TrashContext::default();
         context.set_delete_method(DeleteMethod::NsFileManager);
-        return context
+        context
             .delete(path)
-            .map_err(|error| explain_delete_error(&error));
+            .map_err(|error| explain_delete_error(&error))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -748,8 +754,12 @@ mod tests {
     #[test]
     fn trash_paths_are_detected_on_both_platforms() {
         assert!(is_inside_trash(Path::new("/Users/me/.Trash/old.zip")));
-        assert!(is_inside_trash(Path::new(r"C:\$Recycle.Bin\S-1-5\file.tmp")));
-        assert!(!is_inside_trash(Path::new("/Users/me/Library/Caches/a.tmp")));
+        assert!(is_inside_trash(Path::new(
+            r"C:\$Recycle.Bin\S-1-5\file.tmp"
+        )));
+        assert!(!is_inside_trash(Path::new(
+            "/Users/me/Library/Caches/a.tmp"
+        )));
     }
 
     #[test]
@@ -759,7 +769,7 @@ mod tests {
         fs::create_dir_all(&trash).expect("mkdir");
         let path = trash.join("gone.tmp");
         fs::write(&path, b"x").expect("write");
-        let results = recycle_batch(&[path.clone()]);
+        let results = recycle_batch(std::slice::from_ref(&path));
         assert!(results[0].is_ok(), "{:?}", results[0]);
         assert!(!path.exists(), "废纸篓里的文件应被直接删掉");
     }

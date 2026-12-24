@@ -124,11 +124,7 @@ fn scan_with_threads(
                             }
                         }
                         let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
-                        let _ = sender.send(ScanEvent::RootFinished {
-                            done,
-                            total,
-                            title,
-                        });
+                        let _ = sender.send(ScanEvent::RootFinished { done, total, title });
                     }
                     local
                 })
